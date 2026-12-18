@@ -2558,8 +2558,18 @@ function CartTotals({ summary, selling, disabled, paymentMethod, isAdmin }) {
           </div>
 
           {isAdmin && (
-            <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] text-emerald-600">
-              Ganancia {formatCurrency(summary.profit)}
+            <span
+              tabIndex={0}
+              title="Pasa el cursor para ver la ganancia"
+              className="group cursor-default rounded-full bg-emerald-50 px-3 py-1.5 text-[10px] text-emerald-600 outline-none"
+            >
+              Ganancia{" "}
+              <span className="group-hover:hidden group-focus:hidden">
+                *****
+              </span>
+              <span className="hidden group-hover:inline group-focus:inline">
+                {formatCurrency(summary.profit)}
+              </span>
             </span>
           )}
         </div>

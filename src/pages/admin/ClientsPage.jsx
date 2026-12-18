@@ -978,6 +978,7 @@ export default function ClientsPage() {
             editingCustomer
           }
           form={customerForm}
+          customers={customers}
           availableCategories={availableCustomerCategories}
           saving={saving}
           onChange={updateCustomerForm}
@@ -1173,12 +1174,25 @@ function CustomerRow({
 function CustomerFormModal({
   editingCustomer,
   form,
+  customers = [],
   availableCategories,
   saving,
   onChange,
   onClose,
   onSubmit,
 }) {
+  // Aviso inmediato si la cédula escrita ya pertenece a otro cliente.
+  const typedDocument = String(form.documentNumber || "").replace(/\D/g, "");
+  const duplicateCustomer = typedDocument
+    ? customers.find(
+        (customer) =>
+          customer.id !== editingCustomer?.id &&
+          String(
+            customer.documentNumber || customer.normalizedDocument || ""
+          ).replace(/\D/g, "") === typedDocument
+      )
+    : null;
+
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 px-4 py-6 backdrop-blur-sm">
       <section className="w-full max-w-[520px] overflow-hidden rounded-[28px] bg-white shadow-2xl">
@@ -1224,6 +1238,7 @@ function CustomerFormModal({
                 }
                 placeholder="Ej: 1070000000"
                 inputMode="numeric"
+                invalid={Boolean(duplicateCustomer)}
               />
 
               <Field
@@ -1344,6 +1359,19 @@ function CustomerFormModal({
             </label>
           </div>
 
+          {duplicateCustomer && (
+            <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-[11px] leading-5 text-red-700">
+              <p className="font-medium">Cédula duplicada</p>
+              <p className="mt-0.5 text-red-700/80">
+                La cédula {typedDocument} ya está registrada a nombre de{" "}
+                <span className="font-medium">
+                  {duplicateCustomer.fullName || "otro cliente"}
+                </span>
+                . Usa otra cédula para poder guardar.
+              </p>
+            </div>
+          )}
+
           <div className="mt-5 grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -1356,7 +1384,7 @@ function CustomerFormModal({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || Boolean(duplicateCustomer)}
               className="h-11 rounded-2xl bg-red-600 text-[11px] font-medium text-white shadow-lg shadow-red-600/15 transition hover:bg-red-700 disabled:bg-black/20 disabled:shadow-none"
             >
               {saving
@@ -1380,6 +1408,7 @@ function Field({
   type = "text",
   inputMode,
   disabled = false,
+  invalid = false,
 }) {
   return (
     <label>
@@ -1398,7 +1427,8 @@ function Field({
         placeholder={placeholder}
         inputMode={inputMode}
         disabled={disabled}
-        className="mt-2 h-11 w-full rounded-2xl border border-black/[0.08] px-4 text-[12px] outline-none transition placeholder:text-black/30 focus:border-red-600 focus:ring-4 focus:ring-red-600/10 disabled:bg-black/[0.025] disabled:text-black/45"
+        aria-invalid={invalid || undefined}
+        className="mt-2 h-11 w-full rounded-2xl border border-black/[0.08] px-4 aria-[invalid=true]:border-red-500 aria-[invalid=true]:bg-red-50/40 text-[12px] outline-none transition placeholder:text-black/30 focus:border-red-600 focus:ring-4 focus:ring-red-600/10 disabled:bg-black/[0.025] disabled:text-black/45"
       />
     </label>
   );
