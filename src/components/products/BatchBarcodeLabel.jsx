@@ -23,6 +23,7 @@ import {
 } from "../../services/barcode.service";
 import { getCurrentUserActor } from "../../services/auth.service";
 import { formatCurrency } from "../../utils/money";
+import { showPremiumAlert } from "../../utils/premiumDialog";
 
 const DEFAULT_STORE = {
   name: "MASTER CAPS",
@@ -693,7 +694,7 @@ export default function BatchBarcodeLabel({
       buildLabelsFromLines(printableLines);
 
     if (labelsToPrint.length === 0) {
-      alert(
+      showPremiumAlert(
         "No hay etiquetas pendientes para imprimir."
       );
       return;
@@ -705,7 +706,7 @@ export default function BatchBarcodeLabel({
     );
 
     if (invalidLabel) {
-      alert(
+      showPremiumAlert(
         `No se pudo preparar el código ${
           invalidLabel.barcode || "sin valor"
         }.`
@@ -739,7 +740,7 @@ export default function BatchBarcodeLabel({
       );
     } catch (error) {
       console.error(error);
-      alert(
+      showPremiumAlert(
         error?.message ||
           "No se pudo abrir el diálogo de impresión."
       );
@@ -750,7 +751,7 @@ export default function BatchBarcodeLabel({
 
   function requestPrint() {
     if (selectedLines.length === 0) {
-      alert(
+      showPremiumAlert(
         "Selecciona al menos una variante para imprimir."
       );
       return;
@@ -780,7 +781,7 @@ export default function BatchBarcodeLabel({
       );
 
     if (pendingOnlyLines.length === 0) {
-      alert(
+      showPremiumAlert(
         "Todos los productos seleccionados ya tienen sus etiquetas impresas."
       );
       setReprintDialogOpen(false);
@@ -823,7 +824,7 @@ export default function BatchBarcodeLabel({
       onClose();
     } catch (error) {
       console.error(error);
-      alert(
+      showPremiumAlert(
         error?.message ||
           "Las etiquetas se imprimieron, pero no se pudo guardar el estado."
       );

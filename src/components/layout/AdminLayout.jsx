@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../../context/AuthContext";
+import { DashboardLockShortcut } from "./DashboardShiftLock";
 import { STORE_ID } from "../../services/categories.service";
 import { logoutAdmin } from "../../services/auth.service";
 import { startCatalogIndexMaintenance } from "../../services/catalogIndex.service";
@@ -27,6 +28,7 @@ import {
   countUnreadReservationGroups,
   subscribeReservations,
 } from "../../services/reservations.service";
+import { showPremiumConfirm } from "../../utils/premiumDialog";
 
 const navItems = [
   {
@@ -186,7 +188,12 @@ export default function AdminLayout() {
   }
 
   async function handleLogout() {
-    const confirmLogout = window.confirm("¿Seguro que deseas cerrar sesión?");
+    const confirmLogout = await showPremiumConfirm({
+      title: "Cerrar sesión",
+      message: "¿Seguro que deseas cerrar sesión?",
+      confirmText: "Cerrar sesión",
+      cancelText: "Cancelar",
+    });
 
     if (!confirmLogout) return;
 
@@ -204,6 +211,8 @@ export default function AdminLayout() {
           : "lg:grid-cols-[218px_1fr]"
       }`}
     >
+      <DashboardLockShortcut />
+
       <aside className="hidden border-r border-black/[0.06] bg-white/95 lg:block">
         <div className="sticky top-0 flex h-screen min-h-0 flex-col overflow-hidden">
           <div className="shrink-0 px-3 pb-2.5 pt-3">

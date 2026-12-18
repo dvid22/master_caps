@@ -43,6 +43,7 @@ import {
   subscribeCashSessions,
 } from "../../services/cash.service";
 import { formatCurrency } from "../../utils/money";
+import DashboardShiftLock from "../../components/layout/DashboardShiftLock";
 
 const BRAND_RED = "#c1121f";
 
@@ -2778,7 +2779,9 @@ export default function DashboardPage() {
   );
 
   return (
-    <main className="min-h-screen bg-[#f7f7f8] px-3 py-4 font-sans sm:px-5 lg:px-6">
+    <main className="relative min-h-screen bg-[#f7f7f8] px-3 py-4 font-sans sm:px-5 lg:px-6">
+      <DashboardShiftLock />
+
       <section className="w-full">
         <section className="flex flex-col gap-3 border-b border-black/[0.06] pb-4 lg:flex-row lg:items-end lg:justify-between">
           <div>

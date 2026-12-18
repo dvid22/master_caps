@@ -16,6 +16,7 @@ import {
   optimizeAllProductImages,
 } from "../../services/productImageOptimizer.service";
 import { getProductImages } from "../../services/products.service";
+import { showPremiumConfirm } from "../../utils/premiumDialog";
 
 function formatBytes(bytes) {
   const value = Number(bytes || 0);
@@ -162,7 +163,14 @@ export default function ImageOptimizationPanel({ open, onClose, products, storeI
         "• No cierres esta pestaña mientras corre (puedes detenerlo y retomarlo luego).\n" +
         "• Las imágenes viejas NO se borran.\n\n¿Continuar?";
 
-    if (!window.confirm(message)) return;
+    const confirmed = await showPremiumConfirm({
+      title: test ? "Prueba de optimización" : "Optimizar imágenes",
+      message,
+      confirmText: "Continuar",
+      cancelText: "Cancelar",
+    });
+
+    if (!confirmed) return;
 
     stopRef.current = false;
     setStopping(false);

@@ -80,6 +80,7 @@ import {
 import { subscribeSellers } from "../../services/users.service";
 import { STORE_ID } from "../../services/categories.service";
 import { getCurrentUserActor } from "../../services/auth.service";
+import { showPremiumConfirm } from "../../utils/premiumDialog";
 
 const EMPTY_EXPENSE_FORM = {
   description: "",
@@ -724,9 +725,12 @@ export default function ExpensesPage() {
   }
 
   async function handleRemoveReceipt(expense) {
-    const confirmed = window.confirm(
-      "¿Deseas eliminar el comprobante de este gasto?"
-    );
+    const confirmed = await showPremiumConfirm({
+      title: "Eliminar comprobante",
+      message: "¿Deseas eliminar el comprobante de este gasto?",
+      confirmText: "Eliminar",
+      cancelText: "Cancelar",
+    });
 
     if (!confirmed) return;
 
@@ -840,9 +844,12 @@ export default function ExpensesPage() {
   }
 
   async function handleDeleteCategory(category) {
-    const confirmed = window.confirm(
-      `¿Eliminar la categoría "${category.name}"?`
-    );
+    const confirmed = await showPremiumConfirm({
+      title: "Eliminar categoría",
+      message: `¿Eliminar la categoría "${category.name}"?`,
+      confirmText: "Eliminar",
+      cancelText: "Cancelar",
+    });
 
     if (!confirmed) return;
 

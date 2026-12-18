@@ -15,6 +15,7 @@ import {
 
 import { useAuth } from "../../context/AuthContext";
 import { loginAdmin } from "../../services/auth.service";
+import { showPremiumAlert } from "../../utils/premiumDialog";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -87,13 +88,13 @@ export default function LoginPage() {
       console.error(error);
 
       if (error.code === "auth/invalid-credential") {
-        alert("Correo o contraseña incorrectos.");
+        showPremiumAlert("Correo o contraseña incorrectos.");
       } else if (error.code === "auth/user-not-found") {
-        alert("No existe un usuario con ese correo.");
+        showPremiumAlert("No existe un usuario con ese correo.");
       } else if (error.code === "auth/wrong-password") {
-        alert("La contraseña es incorrecta.");
+        showPremiumAlert("La contraseña es incorrecta.");
       } else {
-        alert(error.message || "No se pudo iniciar sesión.");
+        showPremiumAlert(error.message || "No se pudo iniciar sesión.");
       }
     } finally {
       setLogging(false);

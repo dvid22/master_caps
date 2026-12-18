@@ -22,6 +22,7 @@ import {
   registerLabelPrintBatch,
 } from "../../services/products.service";
 import { getCurrentUserActor } from "../../services/auth.service";
+import { showPremiumAlert } from "../../utils/premiumDialog";
 
 const DEFAULT_STORE = {
   name: "MASTER CAPS",
@@ -670,7 +671,7 @@ export default function BarcodeLabel({
     );
 
     if (!printArea) {
-      alert("No se encontró la vista previa de las etiquetas.");
+      showPremiumAlert("No se encontró la vista previa de las etiquetas.");
       return;
     }
 
@@ -687,7 +688,7 @@ export default function BarcodeLabel({
       setPrintResultOpen(true);
     } catch (error) {
       console.error(error);
-      alert(
+      showPremiumAlert(
         error?.message ||
           "No se pudo abrir el diálogo de impresión."
       );
@@ -698,7 +699,7 @@ export default function BarcodeLabel({
 
   async function handlePrint() {
     if (labels.length === 0) {
-      alert("Selecciona al menos una etiqueta para imprimir.");
+      showPremiumAlert("Selecciona al menos una etiqueta para imprimir.");
       return;
     }
 
@@ -707,7 +708,7 @@ export default function BarcodeLabel({
     );
 
     if (invalidLabel) {
-      alert(
+      showPremiumAlert(
         `No se pudo preparar el código de barras ${
           invalidLabel.barcode || "sin valor"
         }.`
@@ -782,7 +783,7 @@ export default function BarcodeLabel({
       setPrintResultOpen(false);
     } catch (error) {
       console.error(error);
-      alert(
+      showPremiumAlert(
         error?.message ||
           "Las etiquetas se imprimieron, pero no se pudo guardar el estado."
       );
