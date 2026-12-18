@@ -1357,6 +1357,8 @@ function ManualReservationModal({
     initialPaymentMethod:
       initialGroup?.initialPaymentMethod ||
       "efectivo",
+    // Pago inicial mixto: varios métodos, máximo una financiera (Addi o Sistecrédito).
+    initialPayments: [{ paymentMethod: "efectivo", amount: "" }],
     discount: formatMoneyInput(
       initialGroup?.discount || 0
     ),
@@ -1743,13 +1745,60 @@ function ManualReservationModal({
 
   const discount = parseMoneyInput(form.discount);
   const total = Math.max(subtotal - discount, 0);
+  const initialPaymentLines = form.initialPayments
+    .map((line) => ({
+      paymentMethod: line.paymentMethod,
+      amount: parseMoneyInput(line.amount),
+    }))
+    .filter((line) => line.amount > 0);
+  const initialDeferredLine = initialPaymentLines.find((line) =>
+    ["addi", "sistecredito"].includes(line.paymentMethod)
+  );
+  const hasPromotionItems = items.some((item) => Boolean(item.isPromotion));
   const initialPayment = isEditing
     ? Math.max(
         Number(initialGroup?.amountPaid || 0),
         0
       )
-    : parseMoneyInput(form.initialPayment);
+    : initialPaymentLines.reduce((sum, line) => sum + line.amount, 0);
   const balance = Math.max(total - initialPayment, 0);
+
+  function updateInitialPaymentLine(index, field, value) {
+    setForm((current) => ({
+      ...current,
+      initialPayments: current.initialPayments.map((line, lineIndex) =>
+        lineIndex === index ? { ...line, [field]: value } : line
+      ),
+    }));
+  }
+
+  function addInitialPaymentLine() {
+    setForm((current) => {
+      const used = current.initialPayments.map((line) => line.paymentMethod);
+      const nextMethod =
+        ["efectivo", "nequi", "transferencia", "daviplata", "tarjeta", "addi", "sistecredito", "otro"].find(
+          (method) => !used.includes(method)
+        ) || "otro";
+
+      return {
+        ...current,
+        initialPayments: [
+          ...current.initialPayments,
+          { paymentMethod: nextMethod, amount: "" },
+        ],
+      };
+    });
+  }
+
+  function removeInitialPaymentLine(index) {
+    setForm((current) => ({
+      ...current,
+      initialPayments:
+        current.initialPayments.length > 1
+          ? current.initialPayments.filter((_, lineIndex) => lineIndex !== index)
+          : current.initialPayments,
+    }));
+  }
   const totalItems = items.reduce(
     (total, item) => total + Number(item.quantity || 0),
     0
@@ -2213,6 +2262,32 @@ function ManualReservationModal({
       return;
     }
 
+    if (!isEditing) {
+      const methods = initialPaymentLines.map((line) => line.paymentMethod);
+
+      if (new Set(methods).size !== methods.length) {
+        showPremiumAlert("No repitas el mismo método en el pago del apartado.");
+        return;
+      }
+
+      if (
+        methods.includes("addi") &&
+        methods.includes("sistecredito")
+      ) {
+        showPremiumAlert(
+          "Un apartado solo puede usar una financiera: Addi o Sistecrédito, no las dos."
+        );
+        return;
+      }
+
+      if (initialDeferredLine && hasPromotionItems) {
+        showPremiumAlert(
+          "Los productos en promoción no se pueden financiar con Addi ni Sistecrédito."
+        );
+        return;
+      }
+    }
+
     if (initialPayment > total) {
       showPremiumAlert(
         isEditing
@@ -2254,7 +2329,9 @@ function ManualReservationModal({
       customerPhone: form.customerPhone,
       reservationDays: form.reservationDays,
       initialPayment,
-      initialPaymentMethod: form.initialPaymentMethod,
+      initialPaymentMethod:
+        initialPaymentLines[0]?.paymentMethod || "efectivo",
+      initialPayments: initialPaymentLines,
       discount,
       notes: form.notes,
     });
@@ -2654,30 +2731,52 @@ function ManualReservationModal({
                       </div>
 
                       {!isEditing ? (
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <Select
-                            label="Método"
-                            value={form.initialPaymentMethod}
-                            onChange={(value) =>
-                              setForm((current) => ({
-                                ...current,
-                                initialPaymentMethod: value,
-                              }))
-                            }
-                            compact
-                          />
+                        <div className="space-y-1.5">
+                          {form.initialPayments.map((line, index) => (
+                            <div
+                              key={index}
+                              className="grid grid-cols-[1fr_1fr_auto] items-end gap-1.5"
+                            >
+                              <Select
+                                label={index === 0 ? "Método" : `Método ${index + 1}`}
+                                value={line.paymentMethod}
+                                onChange={(value) =>
+                                  updateInitialPaymentLine(index, "paymentMethod", value)
+                                }
+                                allowDeferred={!hasPromotionItems}
+                                compact
+                              />
 
-                          <MoneyInput
-                            label="Valor entregado"
-                            value={form.initialPayment}
-                            onChange={(value) =>
-                              setForm((current) => ({
-                                ...current,
-                                initialPayment: value,
-                              }))
-                            }
-                            compact
-                          />
+                              <MoneyInput
+                                label={index === 0 ? "Valor entregado" : "Valor"}
+                                value={line.amount}
+                                onChange={(value) =>
+                                  updateInitialPaymentLine(index, "amount", value)
+                                }
+                                compact
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() => removeInitialPaymentLine(index)}
+                                disabled={form.initialPayments.length <= 1}
+                                title="Quitar método"
+                                className="mb-px inline-flex h-[clamp(28px,2vw,34px)] w-[clamp(28px,2vw,34px)] items-center justify-center rounded-[clamp(6px,0.5vw,9px)] border border-black/[0.08] text-[11px] text-black/45 transition hover:border-red-200 hover:text-red-600 disabled:opacity-30"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+
+                          {form.initialPayments.length < 4 && (
+                            <button
+                              type="button"
+                              onClick={addInitialPaymentLine}
+                              className="text-[clamp(7.5px,0.55vw,10px)] font-medium text-red-600 hover:text-red-700"
+                            >
+                              + Pago mixto (otro método)
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <ReadOnlyCompactField
@@ -2690,6 +2789,14 @@ function ManualReservationModal({
                       {!isEditing && initialPayment > 0 && (
                         <div className="rounded-lg border border-amber-100 bg-amber-50 px-2.5 py-2 text-[7.5px] leading-3.5 text-amber-900/70">
                           El valor entregado se guarda como abono del apartado. No se suma a Caja hasta finalizar la venta.
+                          {initialDeferredLine && (
+                            <>
+                              {" "}
+                              Los {formatCurrency(initialDeferredLine.amount)} con{" "}
+                              {initialDeferredLine.paymentMethod === "addi" ? "Addi" : "Sistecrédito"}{" "}
+                              aparecerán en Financiaciones como apartado.
+                            </>
+                          )}
                         </div>
                       )}
 
@@ -3338,6 +3445,9 @@ function PaymentModal({
   onChange,
 }) {
   const balance = Math.max(Number(group.balanceDue || 0), 0);
+  const hasPromotion = Array.isArray(group?.lines)
+    ? group.lines.some((line) => Boolean(line?.isPromotion))
+    : false;
 
   return (
     <ModalShell
@@ -3359,6 +3469,7 @@ function PaymentModal({
           label="Método de pago"
           value={form.paymentMethod}
           onChange={(value) => onChange("paymentMethod", value)}
+          allowDeferred={!hasPromotion}
         />
 
         <Input
@@ -3368,7 +3479,9 @@ function PaymentModal({
         />
 
         <div className="rounded-xl border border-amber-100 bg-amber-50 px-3 py-2.5 text-[9px] leading-4 text-amber-900/75">
-          Este abono queda registrado dentro del apartado, pero no entra a Caja ni a las ventas del día hasta que finalices la venta.
+          {["addi", "sistecredito"].includes(form.paymentMethod)
+            ? `Este valor queda financiado por ${form.paymentMethod === "addi" ? "Addi" : "Sistecrédito"} y aparecerá en Financiaciones como apartado. Se confirma el recibido cuando el apartado se convierta en venta.`
+            : "Este abono queda registrado dentro del apartado, pero no entra a Caja ni a las ventas del día hasta que finalices la venta."}
         </div>
 
         <button

@@ -40,22 +40,6 @@ function isDeferredPaymentMethod(value) {
   return DEFERRED_PAYMENT_METHODS.includes(String(value || "").trim());
 }
 
-function validateImmediatePaymentMethod(value) {
-  const method = String(value || "").trim() || "efectivo";
-
-  if (isDeferredPaymentMethod(method)) {
-    throw new Error(
-      "Addi y Sistecrédito solo se pueden usar al finalizar el apartado, no como abono."
-    );
-  }
-
-  if (!CASH_BALANCE_METHODS.includes(method)) {
-    throw new Error("El método de pago del abono no es válido.");
-  }
-
-  return method;
-}
-
 function validateFinalPaymentMethod(value) {
   const method = String(value || "").trim() || "efectivo";
 
@@ -64,6 +48,71 @@ function validateFinalPaymentMethod(value) {
   }
 
   return method;
+}
+
+const DEFERRED_PROVIDER_LABELS = {
+  addi: "Addi",
+  sistecredito: "Sistecrédito",
+};
+
+/*
+ * Suma lo que un apartado tiene con financiera (Addi o Sistecrédito).
+ * Un apartado solo puede usar una financiera.
+ */
+function getDeferredSummary(entries = []) {
+  const totals = new Map();
+
+  (Array.isArray(entries) ? entries : []).forEach((entry) => {
+    const method = safeString(entry?.paymentMethod || entry?.method);
+    const amount = Math.max(safeNumber(entry?.amount), 0);
+
+    if (!isDeferredPaymentMethod(method) || amount <= 0) return;
+
+    totals.set(method, (totals.get(method) || 0) + amount);
+  });
+
+  const providers = [...totals.keys()];
+  const provider = providers[0] || "";
+
+  return {
+    providers,
+    provider,
+    amount: provider ? totals.get(provider) : 0,
+  };
+}
+
+/*
+ * Pago mixto de un apartado: varias líneas {paymentMethod, amount}.
+ * Acepta métodos inmediatos y una sola financiera (Addi o Sistecrédito).
+ */
+function normalizeReservationPaymentLines(lines = []) {
+  const clean = [];
+  const seen = new Set();
+
+  (Array.isArray(lines) ? lines : []).forEach((line) => {
+    const amount = Math.max(safeNumber(line?.amount), 0);
+
+    if (amount <= 0) return;
+
+    const method = validateFinalPaymentMethod(
+      line?.paymentMethod || line?.method
+    );
+
+    if (seen.has(method)) {
+      throw new Error("No repitas el mismo método en el pago mixto.");
+    }
+
+    seen.add(method);
+    clean.push({ paymentMethod: method, amount });
+  });
+
+  if (getDeferredSummary(clean).providers.length > 1) {
+    throw new Error(
+      "Un apartado solo puede usar una financiera: Addi o Sistecrédito, no las dos."
+    );
+  }
+
+  return clean;
 }
 
 function safeString(value) {
@@ -621,6 +670,7 @@ export async function createReservationCart({
   reservationDays,
   initialPayment = 0,
   initialPaymentMethod = "efectivo",
+  initialPayments = null,
   discount = 0,
   notes = "",
   actor = null,
@@ -636,7 +686,28 @@ export async function createReservationCart({
     customerPhone,
     storeId: cleanStoreId,
   });
-  const requestedInitialPayment = Math.max(safeNumber(initialPayment), 0);
+  /*
+   * El pago inicial puede ser mixto (initialPayments) e incluir una parte con
+   * Addi o Sistecrédito. Esa parte queda pendiente en Financiaciones como
+   * "Apartado" y se reconoce cuando el apartado se convierte en venta.
+   */
+  const initialPaymentLines = normalizeReservationPaymentLines(
+    Array.isArray(initialPayments) && initialPayments.length > 0
+      ? initialPayments
+      : [{ paymentMethod: initialPaymentMethod, amount: initialPayment }]
+  );
+  const initialDeferred = getDeferredSummary(initialPaymentLines);
+
+  if (initialDeferred.provider && source !== "manual") {
+    throw new Error(
+      "Addi y Sistecrédito solo se pueden usar en apartados creados en la tienda."
+    );
+  }
+
+  const requestedInitialPayment = initialPaymentLines.reduce(
+    (total, line) => total + line.amount,
+    0
+  );
 
   return runTransaction(db, async (transaction) => {
     const settingsRef = doc(db, "reservationSettings", cleanStoreId);
@@ -903,31 +974,36 @@ export async function createReservationCart({
     const amountPaid = requestedInitialPayment;
     const balanceDue = Math.max(total - amountPaid, 0);
 
-    let cleanInitialPaymentMethod = safeString(initialPaymentMethod) || "efectivo";
-
     /*
      * Los pagos de un apartado son trazabilidad del apartado, NO movimientos
      * contables de Caja mientras el apartado siga activo. El dinero se reconoce
      * una sola vez cuando el apartado se convierte en venta.
      */
-    if (amountPaid > 0) {
-      cleanInitialPaymentMethod = validateImmediatePaymentMethod(
-        initialPaymentMethod
+    if (
+      initialDeferred.provider &&
+      lines.some((line) => Boolean(line.promotionActive))
+    ) {
+      throw new Error(
+        "Los apartados con productos en promoción no se pueden financiar con Addi ni Sistecrédito."
       );
     }
 
-    const paymentHistory =
-      amountPaid > 0
-        ? [
-            buildPaymentEntry({
-              amount: amountPaid,
-              paymentMethod: cleanInitialPaymentMethod,
-              notes: notes || "Pago inicial del apartado",
-              actor,
-              type: "initial",
-            }),
-          ]
-        : [];
+    const cleanInitialPaymentMethod =
+      initialPaymentLines.length === 1
+        ? initialPaymentLines[0].paymentMethod
+        : initialPaymentLines.length > 1
+          ? "mixto"
+          : "";
+
+    const paymentHistory = initialPaymentLines.map((line) =>
+      buildPaymentEntry({
+        amount: line.amount,
+        paymentMethod: line.paymentMethod,
+        notes: notes || "Pago inicial del apartado",
+        actor,
+        type: "initial",
+      })
+    );
 
     if (shouldCreateCustomer && customerRef) {
       transaction.set(customerRef, {
@@ -987,6 +1063,8 @@ export async function createReservationCart({
       initialPaymentMethod:
         amountPaid > 0 ? cleanInitialPaymentMethod : "",
       paymentHistory,
+      financingProvider: initialDeferred.provider,
+      financingAmount: initialDeferred.amount,
       notes: safeString(notes),
       reservationIds: lines.map((line) => line.reservationRef.id),
       reservedAt: serverTimestamp(),
@@ -1149,7 +1227,9 @@ export async function addReservationGroupPayment({
   actor = null,
 }) {
   const cleanAmount = Math.max(safeNumber(amount), 0);
-  const cleanPaymentMethod = validateImmediatePaymentMethod(paymentMethod);
+  // Los abonos aceptan también Addi o Sistecrédito (una sola financiera por apartado).
+  const cleanPaymentMethod = validateFinalPaymentMethod(paymentMethod);
+  const isDeferredInstallment = isDeferredPaymentMethod(cleanPaymentMethod);
 
   if (!groupId) throw new Error("No se encontró el apartado.");
   if (cleanAmount <= 0) {
@@ -1181,6 +1261,44 @@ export async function addReservationGroupPayment({
       throw new Error("El abono no puede superar el saldo pendiente.");
     }
 
+    const previousHistory = Array.isArray(group.paymentHistory)
+      ? group.paymentHistory
+      : [];
+
+    if (isDeferredInstallment) {
+      const currentFinancing = getDeferredSummary(previousHistory);
+
+      if (
+        currentFinancing.provider &&
+        currentFinancing.provider !== cleanPaymentMethod
+      ) {
+        throw new Error(
+          `Este apartado ya tiene una parte con ${
+            DEFERRED_PROVIDER_LABELS[currentFinancing.provider]
+          }. Un apartado solo puede usar una financiera.`
+        );
+      }
+
+      const reservationIds = Array.isArray(group.reservationIds)
+        ? group.reservationIds
+        : [];
+
+      for (const reservationId of reservationIds) {
+        const reservationSnap = await transaction.get(
+          doc(db, "reservations", reservationId)
+        );
+
+        if (
+          reservationSnap.exists() &&
+          Boolean(reservationSnap.data()?.isPromotion)
+        ) {
+          throw new Error(
+            "Los apartados con productos en promoción no se pueden financiar con Addi ni Sistecrédito."
+          );
+        }
+      }
+    }
+
     const nextPaid = amountPaid + cleanAmount;
     const nextBalance = Math.max(total - nextPaid, 0);
     const payment = buildPaymentEntry({
@@ -1191,10 +1309,17 @@ export async function addReservationGroupPayment({
       type: "installment",
     });
 
+    const nextFinancing = getDeferredSummary([
+      ...previousHistory,
+      payment,
+    ]);
+
     transaction.update(groupRef, {
       amountPaid: nextPaid,
       balanceDue: nextBalance,
       paymentHistory: arrayUnion(payment),
+      financingProvider: nextFinancing.provider,
+      financingAmount: nextFinancing.amount,
       updatedAt: serverTimestamp(),
     });
 
@@ -1709,6 +1834,15 @@ export async function updateReservationGroup({
         subtotal:
           unitPrice * requested.quantity,
       });
+    }
+
+    if (
+      getDeferredSummary(group.paymentHistory).provider &&
+      resolvedLines.some((line) => Boolean(line.isPromotion))
+    ) {
+      throw new Error(
+        "Este apartado tiene una parte con Addi o Sistecrédito y no puede incluir productos en promoción."
+      );
     }
 
     const totalItems = resolvedLines.reduce(

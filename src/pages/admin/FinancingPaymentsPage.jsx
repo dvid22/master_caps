@@ -20,6 +20,7 @@ import {
   subscribeDeferredSales,
 } from "../../services/sales.service";
 
+import { subscribeReservationGroups } from "../../services/reservations.service";
 import { STORE_ID } from "../../services/categories.service";
 import { getCurrentUserActor } from "../../services/auth.service";
 import { formatCurrency } from "../../utils/money";
@@ -96,6 +97,58 @@ function getProvider(sale) {
     : null;
 
   return payment?.method || "";
+}
+
+function getReservationNumber(sale) {
+  if (sale?.isReservationRow) return sale.reservationGroupNumber || "";
+  if (sale?.source === "reservation" || sale?.reservationGroupId) {
+    return sale.reservationGroupNumber || "Apartado";
+  }
+  return "";
+}
+
+/*
+ * Apartados activos con una parte pagada por Addi o Sistecrédito.
+ * Se muestran como pendientes; el recibido se confirma cuando el apartado
+ * se convierte en venta (la fila pasa a ser la de la venta, sin duplicarse).
+ */
+function buildReservationFinancingRows(groups = []) {
+  return (Array.isArray(groups) ? groups : [])
+    .filter((group) => group?.status === "active")
+    .map((group) => {
+      const deferredEntries = (
+        Array.isArray(group.paymentHistory) ? group.paymentHistory : []
+      ).filter(
+        (entry) =>
+          [ADDI_PAYMENT_METHOD, SISTECREDITO_PAYMENT_METHOD].includes(
+            String(entry?.paymentMethod || "").trim()
+          ) && Number(entry?.amount || 0) > 0
+      );
+
+      if (deferredEntries.length === 0) return null;
+
+      const provider = String(deferredEntries[0].paymentMethod).trim();
+      const amount = deferredEntries
+        .filter((entry) => String(entry.paymentMethod).trim() === provider)
+        .reduce((total, entry) => total + Number(entry.amount || 0), 0);
+
+      return {
+        id: `reservation-${group.id}`,
+        isReservationRow: true,
+        reservationGroupId: group.id,
+        reservationGroupNumber: group.groupNumber || "",
+        saleNumber: "Apartado activo",
+        sellerName: deferredEntries[0].actorName || "",
+        customerName: group.customerName || "",
+        customerDocument: group.customerDocument || "",
+        customerPhone: group.customerPhone || "",
+        createdAt: deferredEntries[0].createdAt || group.createdAt || null,
+        settlementProvider: provider,
+        settlementStatus: "pending",
+        settlementExpectedAmount: amount,
+      };
+    })
+    .filter(Boolean);
 }
 
 function getProviderLabel(provider) {
@@ -249,7 +302,8 @@ function getPendingState(sale) {
 }
 
 export default function FinancingPaymentsPage() {
-  const [sales, setSales] = useState([]);
+  const [rawSales, setSales] = useState([]);
+  const [reservationGroups, setReservationGroups] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
@@ -287,6 +341,29 @@ export default function FinancingPaymentsPage() {
 
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeReservationGroups(
+      (data) => setReservationGroups(Array.isArray(data) ? data : []),
+      (error) => console.error(error),
+      STORE_ID
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const sales = useMemo(() => {
+    const rows = [
+      ...buildReservationFinancingRows(reservationGroups),
+      ...rawSales,
+    ];
+
+    return rows.sort(
+      (a, b) =>
+        (getDate(b.createdAt)?.getTime() || 0) -
+        (getDate(a.createdAt)?.getTime() || 0)
+    );
+  }, [rawSales, reservationGroups]);
 
   function pushNotification(type, message) {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -367,6 +444,8 @@ export default function FinancingPaymentsPage() {
           sale.sellerName,
           getProviderLabel(provider),
           getSettlementReference(sale),
+          getReservationNumber(sale),
+          getReservationNumber(sale) ? "apartado" : "",
         ].join(" ")
       );
 
@@ -727,17 +806,46 @@ function TableHead({ children, align = "left" }) {
   );
 }
 
-function ProviderBadge({ provider }) {
+function ProviderBadge({ provider, sale = null }) {
   const label = getProviderLabel(provider);
+  const reservationNumber = getReservationNumber(sale);
   const className =
     provider === ADDI_PAYMENT_METHOD
       ? "border-violet-200 bg-violet-50 text-violet-700"
       : "border-blue-200 bg-blue-50 text-blue-700";
 
   return (
-    <span className={`inline-flex rounded-full border px-2.5 py-1 text-[8.5px] font-medium ${className}`}>
-      {label}
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className={`inline-flex rounded-full border px-2.5 py-1 text-[8.5px] font-medium ${className}`}>
+        {label}
+      </span>
+      {reservationNumber && (
+        <span
+          title={
+            sale?.isReservationRow
+              ? "Apartado activo: el recibido se confirma al entregar el producto"
+              : "Venta que viene de un apartado"
+          }
+          className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[8px] font-medium text-amber-800"
+        >
+          Apartado
+        </span>
+      )}
     </span>
+  );
+}
+
+function ReservationPendingNote({ compact = false }) {
+  return (
+    <p
+      className={
+        compact
+          ? "mt-3 rounded-xl bg-amber-50 px-3 py-2 text-center text-[9px] leading-4 text-amber-800"
+          : "ml-auto max-w-[150px] text-right text-[8.5px] leading-3.5 text-amber-800/80"
+      }
+    >
+      Se confirma cuando el apartado se convierta en venta
+    </p>
   );
 }
 
@@ -753,7 +861,7 @@ function FinanceTableRow({ sale, onSettle }) {
         <p className="text-[11px] font-medium">{sale.saleNumber || "Venta"}</p>
         <p className="mt-0.5 text-[8.5px] text-black/38">{sale.sellerName || "Sin vendedor"}</p>
       </td>
-      <td className="px-4 py-3"><ProviderBadge provider={provider} /></td>
+      <td className="px-4 py-3"><ProviderBadge provider={provider} sale={sale} /></td>
       <td className="px-4 py-3">
         <p className="max-w-[190px] truncate text-[10px] font-medium">{sale.customerName || "Venta sin cliente"}</p>
         <p className="mt-0.5 text-[8.5px] text-black/38">{sale.customerDocument || "Sin cédula"}</p>
@@ -772,7 +880,9 @@ function FinanceTableRow({ sale, onSettle }) {
         </span>
       </td>
       <td className="px-4 py-3 text-right">
-        {settled ? (
+        {sale.isReservationRow ? (
+          <ReservationPendingNote />
+        ) : settled ? (
           <div>
             <p className="text-[9px] font-medium text-emerald-700">{formatCurrency(getSettledAmount(sale) || expected)}</p>
             <p className="mt-0.5 text-[8px] text-black/36">{getSettlementReference(sale) || "Sin referencia"}</p>
@@ -802,7 +912,7 @@ function FinanceMobileCard({ sale, onSettle }) {
     <article className="rounded-[18px] border border-black/[0.06] bg-white p-3 shadow-[0_10px_28px_rgba(0,0,0,0.025)]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <ProviderBadge provider={provider} />
+          <ProviderBadge provider={provider} sale={sale} />
           <p className="mt-2 truncate text-[12px] font-medium">{sale.customerName || "Venta sin cliente"}</p>
           <p className="mt-0.5 text-[9px] text-black/40">{sale.saleNumber || "Venta"} · {sale.customerDocument || "Sin cédula"}</p>
         </div>
@@ -818,7 +928,9 @@ function FinanceMobileCard({ sale, onSettle }) {
         />
       </div>
 
-      {settled ? (
+      {sale.isReservationRow ? (
+        <ReservationPendingNote compact />
+      ) : settled ? (
         <div className="mt-3 rounded-xl bg-emerald-50 px-3 py-2">
           <p className="text-[8px] text-emerald-700/70">Valor recibido</p>
           <p className="mt-0.5 text-[11px] font-medium text-emerald-700">{formatCurrency(getSettledAmount(sale) || expected)}</p>
