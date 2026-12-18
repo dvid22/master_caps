@@ -1,5 +1,5 @@
 import { showPremiumAlert } from "../../utils/premiumDialog";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -78,6 +78,14 @@ export default function ReservationCheckoutPage() {
     completedReservation,
     setCompletedReservation,
   ] = useState(null);
+
+  /*
+   * Al entrar (y al mostrar la confirmación del apartado) la página debe
+   * empezar arriba, no en la posición de scroll de la pantalla anterior.
+   */
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [completedReservation]);
 
   useEffect(() => {
     return subscribeReservationSettings(

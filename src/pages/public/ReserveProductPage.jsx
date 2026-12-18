@@ -1,6 +1,6 @@
 import { showPremiumAlert } from "../../utils/premiumDialog";
 import { subscribeCatalogProducts } from "../../services/catalogIndex.service";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   useLocation,
   useNavigate,
@@ -156,6 +156,14 @@ export default function ReserveProductPage() {
       window.history.scrollRestoration = "manual";
     }
   }, []);
+
+  /*
+   * Al abrir un producto desde el catálogo el navegador conservaba el scroll
+   * de la lista, así que la página abría abajo. Siempre empieza arriba.
+   */
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [productId]);
 
   useEffect(() => {
     setLoading(true);
