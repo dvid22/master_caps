@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { db } from "../firebase/firebase";
@@ -499,6 +500,18 @@ export async function updateCustomer(
 
   const customerRef = doc(db, CUSTOMERS_COLLECTION, cleanCustomerId);
 
+  const currentDocument = normalizeCustomerDocument(
+    currentCustomer.documentNumber || currentCustomer.normalizedDocument
+  );
+  const nextDocument =
+    updates.documentNumber !== undefined
+      ? normalizeCustomerDocument(updates.documentNumber)
+      : currentDocument;
+
+  if (updates.documentNumber !== undefined && !nextDocument) {
+    throw new Error("La cédula del cliente es obligatoria.");
+  }
+
   const payload = {
     firstName: nextFirstName,
     lastName: nextLastName,
@@ -546,12 +559,137 @@ export async function updateCustomer(
     updatedAt: serverTimestamp(),
   };
 
+  if (nextDocument && nextDocument !== currentDocument) {
+    return moveCustomerToDocument({
+      customerId: cleanCustomerId,
+      storeId: cleanText(currentCustomer.storeId) || STORE_ID,
+      oldDocument: currentDocument,
+      newDocument: nextDocument,
+      payload,
+      currentCustomer,
+    });
+  }
+
   await updateDoc(customerRef, payload);
 
   return {
     ...currentCustomer,
     ...payload,
     id: cleanCustomerId,
+  };
+}
+
+/*
+ * Cambiar la cédula de un cliente.
+ *
+ * El id del cliente se arma con la cédula (tienda__cédula), así que cambiarla
+ * implica mover la ficha: se crea la ficha con la nueva cédula, se pasan a ella
+ * las ventas, apartados y pedidos especiales del cliente y se borra la ficha
+ * anterior. Así el cliente conserva todo su historial.
+ */
+const CUSTOMER_LINKED_COLLECTIONS = [
+  "sales",
+  "reservations",
+  "reservationGroups",
+  "specialOrders",
+];
+
+async function moveCustomerToDocument({
+  customerId,
+  storeId,
+  oldDocument,
+  newDocument,
+  payload,
+  currentCustomer,
+}) {
+  const newCustomerId = getCustomerDocumentId(newDocument, storeId);
+  const oldRef = doc(db, CUSTOMERS_COLLECTION, customerId);
+  const newRef = doc(db, CUSTOMERS_COLLECTION, newCustomerId);
+
+  const [oldSnapshot, newSnapshot] = await Promise.all([
+    getDoc(oldRef),
+    getDoc(newRef),
+  ]);
+
+  if (!oldSnapshot.exists()) {
+    throw new Error("El cliente no existe.");
+  }
+
+  // Si un cambio anterior quedó a medias, se permite terminarlo.
+  if (
+    newSnapshot.exists() &&
+    newSnapshot.data()?.movedFromCustomerId !== customerId
+  ) {
+    throw new Error("Ya existe otro cliente registrado con esa cédula.");
+  }
+
+  const linkedRefs = new Map();
+
+  for (const collectionName of CUSTOMER_LINKED_COLLECTIONS) {
+    const queries = [
+      query(
+        collection(db, collectionName),
+        where("customerId", "==", customerId)
+      ),
+    ];
+
+    if (oldDocument) {
+      queries.push(
+        query(
+          collection(db, collectionName),
+          where("customerDocument", "==", oldDocument)
+        )
+      );
+    }
+
+    const snapshots = await Promise.all(queries.map((item) => getDocs(item)));
+
+    snapshots.forEach((snapshot) => {
+      snapshot.forEach((item) => {
+        const data = item.data() || {};
+
+        if (data.storeId && data.storeId !== storeId) return;
+
+        linkedRefs.set(item.ref.path, item.ref);
+      });
+    });
+  }
+
+  const writes = [
+    (batch) =>
+      batch.set(newRef, {
+        ...oldSnapshot.data(),
+        ...payload,
+        storeId,
+        documentNumber: newDocument,
+        normalizedDocument: newDocument,
+        previousDocumentNumber: oldDocument,
+        movedFromCustomerId: customerId,
+      }),
+    ...[...linkedRefs.values()].map((ref) => (batch) =>
+      batch.update(ref, {
+        customerId: newCustomerId,
+        customerDocument: newDocument,
+      })
+    ),
+    (batch) => batch.delete(oldRef),
+  ];
+
+  // Lotes pequeños para no superar el límite de escrituras por lote.
+  for (let start = 0; start < writes.length; start += 400) {
+    const batch = writeBatch(db);
+    writes.slice(start, start + 400).forEach((apply) => apply(batch));
+    await batch.commit();
+  }
+
+  return {
+    ...currentCustomer,
+    ...payload,
+    id: newCustomerId,
+    storeId,
+    documentNumber: newDocument,
+    normalizedDocument: newDocument,
+    movedRecords: linkedRefs.size,
   };
 }
 

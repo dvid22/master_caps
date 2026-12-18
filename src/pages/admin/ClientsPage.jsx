@@ -28,7 +28,10 @@ import {
 } from "../../services/customers.service";
 import { getCurrentUserActor } from "../../services/auth.service";
 import { formatCurrency } from "../../utils/money";
-import { showPremiumAlert } from "../../utils/premiumDialog";
+import {
+  showPremiumAlert,
+  showPremiumConfirm,
+} from "../../utils/premiumDialog";
 
 const PAGE_SIZE = 8;
 
@@ -546,9 +549,32 @@ export default function ClientsPage() {
       }
 
       if (editingCustomer) {
+        const previousDocument = String(
+          editingCustomer.documentNumber || ""
+        ).replace(/\D/g, "");
+        const nextDocument = String(
+          customerForm.documentNumber || ""
+        ).replace(/\D/g, "");
+
+        if (nextDocument && nextDocument !== previousDocument) {
+          const confirmed = await showPremiumConfirm({
+            title: "Cambiar cédula",
+            eyebrow: "Cliente",
+            message: `La cédula pasará de ${previousDocument || "(vacía)"} a ${nextDocument}. Sus ventas, apartados y pedidos quedarán con la nueva cédula.`,
+            confirmText: "Cambiar cédula",
+            cancelText: "Cancelar",
+          });
+
+          if (!confirmed) {
+            return;
+          }
+        }
+
         await updateCustomer(
           editingCustomer.id,
           {
+            documentNumber:
+              customerForm.documentNumber,
             fullName:
               customerForm.fullName,
             phone:
@@ -1198,11 +1224,6 @@ function CustomerFormModal({
                 }
                 placeholder="Ej: 1070000000"
                 inputMode="numeric"
-                disabled={
-                  Boolean(
-                    editingCustomer
-                  )
-                }
               />
 
               <Field
