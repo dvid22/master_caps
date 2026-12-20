@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Lock } from "lucide-react";
+import {
+  doc,
+  getDocFromServer,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+} from "firebase/firestore";
+
+import { db } from "../../firebase/firebase";
+import { STORE_ID } from "../../services/categories.service";
+import { getCurrentUserActor } from "../../services/auth.service";
 
 /*
  * Bloqueo del módulo Dashboard:
@@ -7,7 +18,9 @@ import { Lock } from "lucide-react";
  *   bloquea el Dashboard. El listener global vive en AdminLayout.
  * - Solo se tapa el Dashboard; los demás módulos siguen funcionando.
  * - Para desbloquear hay que escribir la clave.
- * El bloqueo se guarda en localStorage, así que recargar la página no lo quita.
+ * El bloqueo se guarda en Firestore (appSettings/dashboardLock_<tienda>), así
+ * que bloquear o desbloquear en un equipo lo aplica en TODOS los equipos con
+ * acceso. También se guarda en localStorage para que recargar no lo quite.
  */
 const STORAGE_KEY = "mc-dashboard-locked";
 const UNLOCK_CODE = "202612";
@@ -23,7 +36,10 @@ function readLocked() {
 const LOCK_EVENT = "mc-dashboard-lock-change";
 let memoryLocked = false;
 
-function saveLocked(value) {
+const lockRef = doc(db, "appSettings", `dashboardLock_${STORE_ID}`);
+
+// Aplica el estado solo en este equipo (sin avisar a los demás).
+function applyLocked(value) {
   memoryLocked = value;
   try {
     if (value) localStorage.setItem(STORAGE_KEY, "1");
@@ -32,6 +48,28 @@ function saveLocked(value) {
     // sin almacenamiento disponible: el bloqueo solo dura en esta pestaña
   }
   window.dispatchEvent(new CustomEvent(LOCK_EVENT, { detail: value }));
+}
+
+// Aplica el estado aquí y lo comparte con todos los equipos.
+function saveLocked(value) {
+  applyLocked(value);
+
+  const actor = getCurrentUserActor();
+
+  setDoc(
+    lockRef,
+    {
+      storeId: STORE_ID,
+      locked: value,
+      updatedByUid: actor?.uid || "",
+      updatedByName: actor?.name || "",
+      updatedByEmail: actor?.email || "",
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  ).catch((error) => {
+    console.error("No se pudo compartir el bloqueo del Dashboard:", error);
+  });
 }
 
 function isLockedNow() {
@@ -47,20 +85,62 @@ export function DashboardLockShortcut() {
   useEffect(() => {
     let timer = null;
 
-    function handleKeyDown(event) {
-      if (event.key !== "Shift" || event.repeat) return;
-      if (isLockedNow()) return;
-
-      saveLocked(true);
+    function flashToast() {
       setShowToast(true);
       clearTimeout(timer);
       timer = setTimeout(() => setShowToast(false), 1800);
     }
 
+    function handleKeyDown(event) {
+      if (event.key !== "Shift" || event.repeat) return;
+
+      // Siempre se comparte, aunque este equipo ya estuviera bloqueado,
+      // para que los demás equipos también se bloqueen.
+      const wasLocked = isLockedNow();
+      saveLocked(true);
+      if (!wasLocked) flashToast();
+    }
+
+    function applyRemote(snapshot) {
+      if (!snapshot.exists()) return;
+
+      const remoteLocked = Boolean(snapshot.data()?.locked);
+
+      if (remoteLocked === isLockedNow()) return;
+
+      applyLocked(remoteLocked);
+      if (remoteLocked) flashToast();
+    }
+
+    // Escucha el bloqueo compartido: si otro equipo bloquea o desbloquea,
+    // este equipo hace lo mismo al instante.
+    const unsubscribe = onSnapshot(lockRef, applyRemote, (error) => {
+      console.error("No se pudo escuchar el bloqueo del Dashboard:", error);
+    });
+
+    // Respaldo: algunos celulares pausan la conexión en vivo. Se revisa el
+    // servidor cada 10 s y al volver a la pestaña.
+    function checkServer() {
+      if (document.visibilityState === "hidden") return;
+
+      getDocFromServer(lockRef)
+        .then(applyRemote)
+        .catch(() => {});
+    }
+
+    const interval = setInterval(checkServer, 10000);
+
     window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("focus", checkServer);
+    document.addEventListener("visibilitychange", checkServer);
+
     return () => {
       clearTimeout(timer);
+      clearInterval(interval);
+      unsubscribe();
       window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("focus", checkServer);
+      document.removeEventListener("visibilitychange", checkServer);
     };
   }, []);
 

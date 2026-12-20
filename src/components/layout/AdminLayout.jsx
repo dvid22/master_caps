@@ -29,6 +29,7 @@ import {
   subscribeReservations,
 } from "../../services/reservations.service";
 import { showPremiumConfirm } from "../../utils/premiumDialog";
+import { APP_VERSION } from "../../config/version";
 
 const navItems = [
   {
@@ -339,6 +340,13 @@ export default function AdminLayout() {
               <LogOut size={16} strokeWidth={1.9} />
               {!sidebarCollapsed && "Cerrar sesión"}
             </button>
+
+            <p
+              title={`Versión ${APP_VERSION}`}
+              className="pt-0.5 text-center text-[10px] tracking-[0.04em] text-black/35"
+            >
+              v {APP_VERSION}
+            </p>
           </div>
         </div>
       </aside>
@@ -477,6 +485,10 @@ export default function AdminLayout() {
                 <LogOut size={16} />
                 Cerrar sesión
               </button>
+
+              <p className="pt-0.5 text-center text-[10px] tracking-[0.04em] text-black/35">
+                v {APP_VERSION}
+              </p>
             </div>
           </aside>
         </div>
