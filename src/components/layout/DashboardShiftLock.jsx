@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Lock } from "lucide-react";
+import { useLocation } from "react-router-dom";
 import {
   doc,
   getDocFromServer,
@@ -79,8 +80,31 @@ function isLockedNow() {
 /*
  * Va en AdminLayout: escucha Shift en todo el panel y bloquea el Dashboard.
  */
+const DASHBOARD_PATH = "/admin/dashboard";
+
+function isDashboardPath(pathname) {
+  return String(pathname || "").replace(/\/+$/, "") === DASHBOARD_PATH;
+}
+
 export function DashboardLockShortcut() {
   const [showToast, setShowToast] = useState(false);
+  const { pathname } = useLocation();
+  const previousPathRef = useRef(pathname);
+
+  // Al salir del Dashboard hacia cualquier otro módulo, queda bloqueado
+  // (en todos los equipos). Para volver a verlo hay que poner la clave.
+  useEffect(() => {
+    const previousPath = previousPathRef.current;
+    previousPathRef.current = pathname;
+
+    if (
+      isDashboardPath(previousPath) &&
+      !isDashboardPath(pathname) &&
+      !isLockedNow()
+    ) {
+      saveLocked(true);
+    }
+  }, [pathname]);
 
   useEffect(() => {
     let timer = null;
